@@ -6,7 +6,7 @@ from .expansion import calculate_top_genes, get_module_neighborhood_terms_dict
 from .utils import download_enrichr_library
 from .clustering import compute_feature_matrix, recursive_endotyping
 from .kl_clustering import kl_clustering_endotypes
-from .visualization import plot_endotype, plot_multiple_endotypes, plot_endotype_grid
+from .visualization import plot_endotype, plot_multiple_endotypes, plot_endotype_grid, plot_endotypes_metagraph
 
 from typing import Literal
 class Endotyper:
@@ -378,6 +378,35 @@ class Endotyper:
                                   gsea_plot_type=gsea_plot_type)
 
 
+    def plot_endotypes_metagraph(self, filter_size_endotypes=True, node_size=15):
+        """ 
+        Build an endotype metagraph visualization where individual endotype subgraphs 
+        (positioned via spring layout) are clustered at meta-positions (determined by 
+        inter-endotype connectivity), then globally scaled and rendered with colored 
+        hulls, intra-endotype edges, inter-endotype connections, and seed gene 
+        highlighted using datamapplot and matplotlib.
+        
+        Args:
+            filter_size_endotypes (bool, optional): Choose to filter endotypes by size:
+                select only endotypes subgraphs with at least one edge and more than 5 nodes.
+                Defaults to True.
+            node_size (int, optional): Size of nodes in the plot. Defaults to 15.
+        """
+        # Combine endotypes from different iterations into a single dictionary
+        endotype_clustering_joined = {}
+        
+        # Check if endotypes is from KL clustering (tuple) or recursive clustering (dict)
+        if isinstance(self.endotypes, tuple):
+            # KL clustering returns (predicted_labels, cluster_assignments, cluster_dict)
+            # cluster_dict is at index 2
+            endotype_clustering_joined = self.endotypes[2]
+        else:
+            # Old recursive clustering returns nested dict with iterations
+            for iteration_key in self.endotypes.keys():
+                for endotype in self.endotypes[iteration_key].keys():
+                    endotype_clustering_joined[f"{iteration_key}_{endotype}"] = self.endotypes[iteration_key][endotype]
+        
+        plot_endotypes_metagraph(self.network, endotype_clustering_joined, self.seeds, filter_size_endotypes, node_size)
 
 
 
