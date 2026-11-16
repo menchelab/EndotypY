@@ -1,0 +1,24 @@
+{
+    "workbench.colorCustomizations": {
+        "titleBar.activeBackground": "#d6770a",
+        "titleBar.activeForeground": "#000000",
+        "titleBar.inactiveBackground": "#d6770a",
+        "titleBar.inactiveForeground": "#000000",
+        "titleBar.border": "#d6770a",
+        "activityBar.background": "#d6770a",
+        "activityBar.foreground": "#000000",
+        "statusBar.background": "#d6770a",
+        "statusBar.foreground": "#000000",
+        "statusBar.debuggingBackground": "#d6770a",
+        "statusBar.debuggingForeground": "#000000",
+        "tab.activeBorder": "#d6770a",
+        "iLoveWorkSpaceColors": true,
+        "iLoveWorkSpaceRandom": false
+    },
+    "folder-color.pathColors": [
+        {
+            "folderPath": "EndotypY/AOP208/",
+            "color": "foldercolorizer.color_5f5fff"
+        }
+    ]
+}

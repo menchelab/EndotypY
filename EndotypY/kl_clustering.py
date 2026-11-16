@@ -69,7 +69,7 @@ def kl_clustering_endotypes(data: pd.DataFrame, linkage_method: str = 'complete'
     # 3. PosetTree.from_linkage()
     tree = PosetTree.from_linkage(Z, leaf_names=data.index.tolist())
     # 4. tree.decompose()
-    decomposition_results = tree.decompose(leaf_data=data, alpha_local=0.05, sibling_alpha=0.05)
+    decomposition_results = tree.decompose(leaf_data=data, alpha_local=0.01, sibling_alpha=0.001)
     print("Tree decomposition completed with alpha_local=0.05 and sibling_alpha=0.05")
 
     # --- Display Results ---

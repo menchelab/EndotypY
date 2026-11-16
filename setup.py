@@ -20,7 +20,7 @@ setup(
         'biopython',
         'nbformat>=4.2.0',
         'requests',
-        'kl-clustering-analysis[viz] @ git+https://github.com/EnesSakalliUniWien/kl-tree-cluster.git@Only-Topology-Test',
+        'tree-break-selection[viz] @ git+https://github.com/EnesSakalliUniWien/kl-tree-cluster.git@dev',
         'plotly',
         'biothings-client',
         'datamapplot',

@@ -9,6 +9,7 @@ from .visualization import  plot_multiple_endotypes, plot_endotype_grid
 from .metagraph_visualization import plot_endotypes_metagraph
 
 from typing import Literal
+from collections import defaultdict as dd
 class Endotyper:
     """
     Endotyper class for endotyping analysis.
@@ -237,28 +238,38 @@ class Endotyper:
         return self
     
 
-    def annotate_local_neighborhood(self, enrichr_lib:str, organism='Human', sig_threshold=0.01, force_download=False):
+    def annotate_local_neighborhood(self, list_enrichr_lib:[str], organism='Human', sig_threshold=0.01, force_download=False):
 
         """ Get the Gene Ontology (GO) terms for a given gene and its RWR defined neighbors.
         This function uses the Enrichr library to perform Gene Set Enrichment Analysis (GSEA)
         and returns significant terms for the expanded neighborhood of genes (significance threshold = p-value for enrichment).
 
         Args:
-            enrichr_lib (str): The name of the Enrichr library to use for GSEA.
+            list_enrichr_lib ([str]): A list of Enrichr library names to use for GSEA.
             organism (str): The organism for which the GSEA is performed. Default is 'Human'.
             sig_threshold (float): The significance threshold for the GSEA results. Default is 0.01.
 
         """
+        term_library_all = dd(list)
         if force_download:
             print("Forcing re-download of Enrichr library...")
-            term_library = download_enrichr_library(enrichr_lib, organism=organism, force_download=force_download)
-        else:
-            term_library = download_enrichr_library(enrichr_lib, organism=organism)
+            for enrichr_lib in list_enrichr_lib:
+                term_library = download_enrichr_library(enrichr_lib, organism=organism, force_download=force_download)
+                print(f"Downloaded {enrichr_lib} library with {len(term_library)} terms.")
+                for term, genes in term_library.items():
+                    term_library_all[term].extend(genes)
         
+        else:
+            for enrichr_lib in list_enrichr_lib:
+                print(f"Using {enrichr_lib} library...")
+                term_library = download_enrichr_library(enrichr_lib, organism=organism)
+                for term, genes in term_library.items():
+                    term_library_all[term].extend(genes)
+
         top_genes = self.expanded_neighborhoods
-        print(f"Annotating local neighborhoods using {enrichr_lib} library...")
+        print(f"Annotating local neighborhoods using {list_enrichr_lib} library...")
         self.neighborhood_annotation = get_module_neighborhood_terms_dict(top_genes,
-                                                                          term_library,
+                                                                          term_library_all,
                                                                           sig_threshold = sig_threshold)
         return self
 
@@ -314,7 +325,7 @@ class Endotyper:
     def plot_endotype_grid(self, size_height=500, size_width=500, ncols=2, node_size='degree', 
                            path_length=2, layout_seed=2025, 
                            enrichr_lib=None, top_terms=5, 
-                           gsea_plot_type='dotplot'):
+                           gsea_plot_type='dotplot', enrichment_cutoff=0.05):
         """Plots endotypes in a grid layout using Plotly with optional GSEA visualization.
         
         This function creates an interactive grid visualization of all identified endotypes,
@@ -330,9 +341,11 @@ class Endotyper:
                 Options are 'betweenness' or 'degree'. If integer, used as fixed node size. Defaults to 'degree'.
             path_length (int, optional): Length of shortest paths to consider between endotype genes. Defaults to 2.
             layout_seed (int, optional): Seed for the spring layout. Defaults to 2025.
-            enrichr_lib (str, optional): Name of Enrichr library for GSEA. If None, no GSEA is performed. Defaults to None.
+            enrichr_lib (str or list of str, optional): Name(s) of Enrichr libraries for enrichment.
+                If None, no enrichment is performed. Defaults to None.
             top_terms (int, optional): Number of top enriched terms to display. Defaults to 5.
-            gsea_plot_type (str, optional): Type of plot for GSEA results ('dotplot' or 'pie'). Defaults to 'dotplot'.
+            gsea_plot_type (str, optional): Enrichment plot type. Only 'dotplot' is supported. Defaults to 'dotplot'.
+            enrichment_cutoff (float, optional): P-value cutoff for enrichment terms. Defaults to 0.05.
             
         Returns:
             Plotly figure and optionally GSEA enrichment results if enrichr_lib is provided.
@@ -366,7 +379,8 @@ class Endotyper:
                                   organism='Human', 
                                   top_terms=top_terms, 
                                   force_download=False, 
-                                  gsea_plot_type=gsea_plot_type)
+                                  gsea_plot_type=gsea_plot_type,
+                                  enrichment_cutoff=enrichment_cutoff)
     
     def plot_endotypes_metagraph(self, filter_size_endotypes=True, node_size=15):
         """ 

@@ -4,7 +4,10 @@ import seaborn as sns #type: ignore
 import networkx as nx  
 import numpy as np 
 import copy
+import os
+import warnings
 import plotly.graph_objects as go #type: ignore
+import plotly.express as px #type: ignore
 from plotly.subplots import make_subplots #type: ignore
 import gseapy as gp #type: ignore
 from .utils import download_enrichr_library
@@ -17,6 +20,141 @@ import math
 # =============================================================================
 # PLOT THE WHOLE ENDOTYPE SUBGRAPH
 # =============================================================================
+
+def _as_enrichr_libraries(enrichr_lib):
+    if enrichr_lib is None:
+        return []
+    if isinstance(enrichr_lib, str):
+        return [enrichr_lib]
+    return list(enrichr_lib)
+
+
+def _require_pandas():
+    try:
+        import pandas as pd #type: ignore
+    except ImportError as exc:
+        raise ImportError(
+            "plot_endotype_grid enrichment plots require pandas, which is normally installed with gseapy."
+        ) from exc
+    return pd
+
+def _format_gene_set_database(value):
+    return os.path.splitext(os.path.basename(str(value)))[0]
+
+
+def _gene_set_database_order(values, preferred=None):
+    pd = _require_pandas()
+    observed = list(pd.Series(values).dropna().unique())
+    preferred = preferred or []
+    ordered = [name for name in preferred if name in observed]
+    ordered.extend(sorted(name for name in observed if name not in ordered))
+    return ordered
+
+
+def _overlap_count(value):
+    pd = _require_pandas()
+    if pd.isna(value):
+        return np.nan
+    text = str(value)
+    if "/" in text:
+        return float(text.split("/", 1)[0])
+    return float(text)
+
+
+def _split_enrichment_genes(value):
+    pd = _require_pandas()
+    if pd.isna(value):
+        return []
+    return [gene.strip() for gene in str(value).replace(",", ";").split(";") if gene.strip()]
+
+
+def _format_hover_genes(value, max_genes=20):
+    genes = _split_enrichment_genes(value)
+    shown = genes[:max_genes]
+    suffix = f"<br>... {len(genes) - max_genes} more" if len(genes) > max_genes else ""
+    return "<br>".join(shown) + suffix
+
+
+def _prepare_interactive_enrichment_data(enrichment_table, endotype_name, top_terms=10, cutoff=0.05):
+    pd = _require_pandas()
+    if enrichment_table is None or enrichment_table.empty:
+        return pd.DataFrame()
+
+    p_col = "Adjusted P-value" if "Adjusted P-value" in enrichment_table.columns else (
+        "P-value" if "P-value" in enrichment_table.columns else None
+    )
+    if p_col is None:
+        return pd.DataFrame()
+
+    plot_res = enrichment_table.copy()
+    if (plot_res[p_col] <= cutoff).sum() == 0:
+        cutoff = 1.0
+
+    plot_res = plot_res.loc[plot_res[p_col] <= cutoff].copy()
+    if plot_res.empty:
+        return pd.DataFrame()
+
+    plot_res["Endotype"] = endotype_name
+    plot_res["Database"] = plot_res["Gene_set"].map(_format_gene_set_database) if "Gene_set" in plot_res.columns else "Unknown"
+    plot_res["Overlap count"] = plot_res["Overlap"].map(_overlap_count) if "Overlap" in plot_res.columns else 1
+    plot_res["Genes hover"] = plot_res["Genes"].map(_format_hover_genes) if "Genes" in plot_res.columns else ""
+    plot_res["Gene count"] = plot_res["Genes"].map(lambda value: len(_split_enrichment_genes(value))) if "Genes" in plot_res.columns else np.nan
+    plot_res["-log10(p-value)"] = -np.log10(plot_res[p_col].clip(lower=np.nextafter(0, 1)))
+    plot_res["P-value used"] = plot_res[p_col]
+
+    return (
+        plot_res.sort_values(["Database", p_col])
+        .groupby("Database", group_keys=False)
+        .head(top_terms)
+        .sort_values("-log10(p-value)", ascending=True)
+    )
+
+
+def _run_enrichment_for_libraries(gene_list, term_libraries, endotype_name=None):
+    pd = _require_pandas()
+    result_tables = []
+    raw_results = {}
+
+    for library_name, term_library in term_libraries.items():
+        label = f" for endotype {endotype_name}" if endotype_name is not None else ""
+        try:
+            enr = gp.enrich(
+                gene_list=gene_list,
+                gene_sets=term_library,
+                outdir=None,
+                cutoff=1.0,
+                verbose=False,
+            )
+        except Exception as exc:
+            warnings.warn(
+                f"No enrichment hits from {library_name}{label}; skipping this source. ({exc})",
+                RuntimeWarning,
+                stacklevel=2,
+            )
+            raw_results[library_name] = pd.DataFrame()
+            continue
+
+        result_table = getattr(enr, "results", None)
+        if result_table is None:
+            result_table = getattr(enr, "res2d", None)
+
+        if not isinstance(result_table, pd.DataFrame) or result_table.empty:
+            warnings.warn(
+                f"No enrichment hits from {library_name}{label}; skipping this source.",
+                RuntimeWarning,
+                stacklevel=2,
+            )
+            raw_results[library_name] = pd.DataFrame()
+            continue
+
+        raw_results[library_name] = result_table
+        table = result_table.copy()
+        table["Gene_set"] = library_name
+        result_tables.append(table)
+
+    if result_tables:
+        return pd.concat(result_tables, ignore_index=True), raw_results
+    return pd.DataFrame(), raw_results
 
 def plot_endotype(endotype, G, seed_genes,size_height=14, size_width=14,node_size='betweenness',path_length=2,endotype_color='cornflowerblue',layout_seed=2025,return_plot=True):
     """
@@ -192,11 +330,17 @@ def plot_multiple_endotypes(endotypes, G, seed_genes, size_height=18, size_width
     if node_size == 'betweenness':
         # Calculate betweenness centrality for node sizes
         betweenness_centrality = nx.betweenness_centrality(combined_subgraph)
-        node_sizes = [600 * betweenness_centrality[node] for node in combined_subgraph.nodes()]
+        #normalize betweenness centrality for better visualization
+        max_betweenness = max(betweenness_centrality.values()) if betweenness_centrality else 1
+        betweenness_centrality = {node: bc / max_betweenness for node, bc in betweenness_centrality.items()}
+        node_sizes = [1200 * betweenness_centrality[node] for node in combined_subgraph.nodes()]
     if node_size == 'degree':
         # Calculate degree for node sizes
         degree_centrality = dict(combined_subgraph.degree())
-        node_sizes = [10 * degree_centrality[node] for node in combined_subgraph.nodes()]
+        #normalize degree centrality for better visualization
+        max_degree = max(degree_centrality.values()) if degree_centrality else 1
+        degree_centrality = {node: degree / max_degree for node, degree in degree_centrality.items()}
+        node_sizes = [degree_centrality[node] for node in combined_subgraph.nodes()]
     # if node_size is integer, use it as a fixed node size
     if node_size is False:
         node_sizes = [600] * len(combined_subgraph.nodes())
@@ -245,10 +389,10 @@ def plot_multiple_endotypes(endotypes, G, seed_genes, size_height=18, size_width
 # PLOT MULTIPLE ENDOTYPES IN A GRID, OPTIONALLY WITH GSEA
 # =============================================================================
 
-def plot_endotype_grid(endotypes, G, seed_genes, size_height=500, size_width=500, ncols=3, node_size='degree', 
-                       path_length=2, layout_seed=2025, layout='spring', limit_lcc=True, 
-                       enrichr_lib=None, organism='Human', top_terms=5, force_download=False, 
-                       gsea_plot_type='dotplot'):
+def plot_endotype_grid(endotypes, G, seed_genes, size_height=500, size_width=500, ncols=3, node_size='degree',
+                       path_length=2, layout_seed=2025, layout='spring', limit_lcc=True,
+                       enrichr_lib=None, organism='Human', top_terms=5, force_download=False,
+                       gsea_plot_type='dotplot', enrichment_cutoff=0.05):
     """
     Draws multiple endotypes in a grid of subplots using Plotly, with optional GSEA visualization.
 
@@ -276,8 +420,8 @@ def plot_endotype_grid(endotypes, G, seed_genes, size_height=500, size_width=500
         Seed for the spring layout of the graph.
     limit_lcc: bool, optional
         If True, limits each endotype subgraph to its largest connected component.
-    enrichr_lib: str, optional
-        Name of the Enrichr library to use for GSEA. If None, no GSEA is performed.
+    enrichr_lib: str or list of str, optional
+        Name(s) of the Enrichr libraries to use for enrichment. If None, no enrichment is performed.
     organism: str, optional
         Organism for GSEA. Default is 'Human'.
     top_terms: int, optional
@@ -285,7 +429,9 @@ def plot_endotype_grid(endotypes, G, seed_genes, size_height=500, size_width=500
     force_download: bool, optional
         Force re-download of Enrichr library. Default is False.
     gsea_plot_type: str, optional
-        Type of plot for GSEA results. Options: dotplot and pie. Default is 'dotplot'.
+        Type of plot for enrichment results. Only the interactive dotplot style is supported.
+    enrichment_cutoff: float, optional
+        P-value cutoff for enrichment terms. If no terms pass, the top available terms are shown.
 
     Returns:
     -------
@@ -295,59 +441,77 @@ def plot_endotype_grid(endotypes, G, seed_genes, size_height=500, size_width=500
         Dictionary of GSEA results for each endotype (only if enrichr_lib is provided).
     """
 
+    if gsea_plot_type != 'dotplot':
+        raise ValueError("plot_endotype_grid now supports the interactive 'dotplot' enrichment style only.")
+
     num_endotypes = len(endotypes)
-    
+    enrichr_libraries = _as_enrichr_libraries(enrichr_lib)
+    enrichment_horizontal_spacing = 0.025
+    enrichment_vertical_spacing = 0.045 if num_endotypes > ncols else 0.07
+    network_horizontal_spacing = 0.035
+    network_vertical_spacing = 0.06 if num_endotypes > ncols else 0.08
+
     # Determine subplot structure based on whether GSEA is enabled
-    if enrichr_lib is not None:
-        # Load enrichr library
-        term_library = download_enrichr_library(enrichr_lib, organism=organism, force_download=force_download)
-        
-        # Each endotype gets 2 columns (network + GSEA plot)
+    if enrichr_libraries:
+        term_libraries = {
+            library_name: download_enrichr_library(
+                library_name,
+                organism=organism,
+                force_download=force_download,
+            )
+            for library_name in enrichr_libraries
+        }
+
+        # Each endotype gets 2 columns (network + enrichment plot)
         total_cols = ncols * 2
         rows = (num_endotypes + ncols - 1) // ncols
-        
-        # Create subplot specs with different types based on plot type
+
         specs = []
-        if gsea_plot_type == 'pie':
-            plot_spec = {'type': 'domain'}
-        else:
-            plot_spec = {'type': 'scatter'} if gsea_plot_type in ['dotplot', 'lollipop'] else {'type': 'bar'}
-        
         for _ in range(rows):
             row_specs = []
             for _ in range(ncols):
-                row_specs.extend([{'type': 'scatter'}, plot_spec])
+                row_specs.extend([{'type': 'scatter'}, {'type': 'scatter'}])
             specs.append(row_specs)
-        
+
         # Create subplot titles
         subplot_titles = []
         for name in endotypes.keys():
-            subplot_titles.extend([f'Endotype: {name}', f'GSEA: {enrichr_lib}'])
-        
-        fig = make_subplots(rows=rows, cols=total_cols, 
+            subplot_titles.extend([f'Endotype: {name}', 'Enrichment'])
+
+        fig = make_subplots(rows=rows, cols=total_cols,
                             specs=specs,
                             subplot_titles=subplot_titles,
-                            horizontal_spacing=0.05, vertical_spacing=0.1,
-                            column_widths=[0.6, 0.4] * ncols)
-        
+                            horizontal_spacing=enrichment_horizontal_spacing,
+                            vertical_spacing=enrichment_vertical_spacing,
+                            column_widths=[0.55, 0.45] * ncols)
+
         enrichment_results = {}
+        enrichment_plot_tables = {}
     else:
-        # Original layout without GSEA
         cols = ncols
         rows = (num_endotypes + cols - 1) // cols
-        fig = make_subplots(rows=rows, cols=cols, 
+        fig = make_subplots(rows=rows, cols=cols,
                             subplot_titles=[f'Endotype: {name}' for name in endotypes.keys()],
-                            horizontal_spacing=0.05, vertical_spacing=0.1)
+                            horizontal_spacing=network_horizontal_spacing,
+                            vertical_spacing=network_vertical_spacing)
         enrichment_results = None
+        enrichment_plot_tables = None
 
     endotype_colors = sns.color_palette("hsv", n_colors=num_endotypes)
-    
+    database_order = []
+    color_map = {}
+    shown_legends = set()
+    if enrichr_libraries:
+        database_order = [_format_gene_set_database(library_name) for library_name in enrichr_libraries]
+        palette = px.colors.qualitative.Safe + px.colors.qualitative.Set2 + px.colors.qualitative.Pastel
+        color_map = {database: palette[i % len(palette)] for i, database in enumerate(database_order)}
+
     for idx, (endotype_name, endotype_genes) in enumerate(endotypes.items()):
         # Calculate row and column for network plot
-        if enrichr_lib is not None:
+        if enrichr_libraries:
             row = idx // ncols + 1
             network_col = (idx % ncols) * 2 + 1
-            barplot_col = network_col + 1
+            enrichment_col = network_col + 1
         else:
             row = idx // ncols + 1
             network_col = idx % ncols + 1
@@ -358,7 +522,11 @@ def plot_endotype_grid(endotypes, G, seed_genes, size_height=500, size_width=500
                                   endotype_color=endotype_colors[idx],
                                   layout_seed=layout_seed,
                                   return_plot=False)
-        
+
+        if limit_lcc and len(subgraph) > 0 and nx.number_connected_components(subgraph) > 1:
+            largest_cc = max(nx.connected_components(subgraph), key=len)
+            subgraph = subgraph.subgraph(largest_cc).copy()
+
         # Calculate layout
         if layout == 'spring':
             pos = nx.spring_layout(subgraph, seed=layout_seed)
@@ -368,10 +536,13 @@ def plot_endotype_grid(endotypes, G, seed_genes, size_height=500, size_width=500
         # Calculate node sizes
         if node_size == 'betweenness':
             betweenness = nx.betweenness_centrality(subgraph)
-            node_sizes = [30 * betweenness[node] for node in subgraph.nodes()]
+            node_sizes = [50*betweenness[node] for node in subgraph.nodes()]
         elif node_size == 'degree':
             degree = dict(subgraph.degree())
-            node_sizes = [5 * degree[node] for node in subgraph.nodes()]
+            # Normalize degree centrality for better visualization
+            max_degree = max(degree.values()) if degree else 1
+            degree = {node: d / max_degree for node, d in degree.items()}
+            node_sizes = [20 * degree[node] for node in subgraph.nodes()]
         elif isinstance(node_size, int):
             node_sizes = [node_size] * len(subgraph.nodes())
         else:
@@ -430,96 +601,100 @@ def plot_endotype_grid(endotypes, G, seed_genes, size_height=500, size_width=500
         # Update axes for network plot
         fig.update_xaxes(showgrid=False, zeroline=False, visible=False, row=row, col=network_col)
         fig.update_yaxes(showgrid=False, zeroline=False, visible=False, row=row, col=network_col)
-        
-        # Run GSEA and add plot if enrichr_lib is provided
-        if enrichr_lib is not None:
-            # Perform enrichment analysis
-            enr = gp.enrich(gene_list=endotype_genes,
-                           gene_sets=term_library,
-                           #organism=organism,
-                           outdir=None,
-                           cutoff=0.05,
-                           verbose=False)
-            
-            enrichment_results[endotype_name] = enr.results
-            
-            # Get top terms - check if results is a DataFrame and not empty
-            if hasattr(enr.results, 'empty') and not enr.results.empty:
-                top_results = enr.results.nsmallest(top_terms, 'Adjusted P-value')
-                
-                # Extract data
-                terms = top_results['Term'].tolist()
-                neg_log_pvals = -np.log10(top_results['Adjusted P-value'].values)
-                gene_counts = top_results['Overlap'].apply(lambda x: int(x.split('/')[0])).values
-                genes_in_terms = top_results['Genes'].tolist()  # Get the actual genes for each term
-                
-                # Truncate long term names
-                terms_short = [term[:40] + '...' if len(term) > 40 else term for term in terms]
-                
-                # Get endotype color as RGB string
-                endotype_rgb = f'rgb({int(endotype_colors[idx][0]*255)}, {int(endotype_colors[idx][1]*255)}, {int(endotype_colors[idx][2]*255)})'
-                
-                # Create appropriate plot based on gsea_plot_type                
-                if gsea_plot_type == 'dotplot':
-                    # Dot plot with gene count as marker size
-                    gsea_trace = go.Scatter(
-                        x=neg_log_pvals,
-                        y=terms_short,
-                        mode='markers',
-                        marker=dict(
-                            size=gene_counts * 3,  # Scale for visibility
-                            color=endotype_rgb,
-                            line=dict(width=1, color='darkgray')
-                        ),
-                        customdata=list(zip(gene_counts, genes_in_terms)),
-                        showlegend=False,
-                        hovertemplate='<b>%{y}</b><br>Adjusted p-value (-log10): %{x:.2f}<br>Gene count: %{customdata[0]}<br>Genes: %{customdata[1]}<extra></extra>'
-                    )
-                    fig.add_trace(gsea_trace, row=row, col=barplot_col)
-                    fig.update_xaxes(title_text='Adjusted p-value (-log10)', row=row, col=barplot_col)
-                    fig.update_yaxes(showticklabels=False, row=row, col=barplot_col)
-                
-                elif gsea_plot_type == 'pie':
-                    # Pie chart
-                    # Use normalized -log10 p-values as values
-                    pie_trace = go.Pie(
-                        labels=terms_short,
-                        values=neg_log_pvals,
-                        marker=dict(
-                            colors=[endotype_rgb] * len(terms_short),
-                            line=dict(color='white', width=2)
-                        ),
-                        textfont=dict(size=8),
-                        customdata=list(zip(gene_counts, genes_in_terms)),
-                        hovertemplate='<b>%{label}</b><br>Adjusted p-value (-log10): %{value:.2f}<br>Gene count: %{customdata[0]}<br>Genes: %{customdata[1]}<extra></extra>',
-                        showlegend=False
-                    )
-                    fig.add_trace(pie_trace, row=row, col=barplot_col)
 
-                else:
-                    # Unsupported plot type
-                    raise ValueError(f"Unsupported gsea_plot_type: {gsea_plot_type}. Supported types are 'dotplot' and 'pie'.")
+        # Run enrichment and add interactive multi-source dot plot if requested
+        if enrichr_libraries:
+            enrichment_table, raw_results = _run_enrichment_for_libraries(
+                endotype_genes,
+                term_libraries,
+                endotype_name=endotype_name,
+            )
+            enrichment_results[endotype_name] = raw_results
+            plot_res = _prepare_interactive_enrichment_data(
+                enrichment_table,
+                endotype_name,
+                top_terms=top_terms,
+                cutoff=enrichment_cutoff,
+            )
+            enrichment_plot_tables[endotype_name] = plot_res
 
-                
+            if not plot_res.empty:
+                for database in _gene_set_database_order(plot_res["Database"], preferred=database_order):
+                    if database not in color_map:
+                        color_map[database] = px.colors.qualitative.Safe[len(color_map) % len(px.colors.qualitative.Safe)]
+
+                    db_res = plot_res.loc[plot_res["Database"] == database]
+                    if db_res.empty:
+                        continue
+
+                    fig.add_trace(
+                        go.Scatter(
+                            x=db_res["-log10(p-value)"],
+                            y=db_res["Term"],
+                            mode="markers",
+                            name=database,
+                            legendgroup=database,
+                            showlegend=database not in shown_legends,
+                            marker=dict(
+                                color=color_map[database],
+                                size=np.clip(db_res["Overlap count"].fillna(1) * 3, 12, 30),
+                                opacity=0.85,
+                                line=dict(color="black", width=0.5),
+                            ),
+                            customdata=np.stack(
+                                [
+                                    db_res["Database"],
+                                    db_res["P-value used"],
+                                    db_res["Overlap"].fillna("") if "Overlap" in db_res.columns else [""] * len(db_res),
+                                    db_res["Gene count"],
+                                    db_res["Genes hover"],
+                                ],
+                                axis=-1,
+                            ),
+                            hovertemplate=(
+                                "<b>%{y}</b><br>"
+                                "Database: %{customdata[0]}<br>"
+                                "-log10(p): %{x:.2f}<br>"
+                                "P-value: %{customdata[1]:.3e}<br>"
+                                "Overlap: %{customdata[2]}<br>"
+                                "Gene count: %{customdata[3]}<br>"
+                                "<br><b>Genes</b><br>%{customdata[4]}"
+                                "<extra></extra>"
+                            ),
+                        ),
+                        row=row,
+                        col=enrichment_col,
+                    )
+                    shown_legends.add(database)
+
+                fig.update_xaxes(title_text="-log10(p-value)", row=row, col=enrichment_col)
+                fig.update_yaxes(showticklabels=False, title_text="", row=row, col=enrichment_col)
+
             else:
-                # No significant enrichment found
                 fig.add_annotation(
-                    text="No significant<br>enrichment",
-                    xref=f"x{barplot_col}" if barplot_col > 1 else "x",
-                    yref=f"y{barplot_col}" if barplot_col > 1 else "y",
+                    text="No enrichment<br>results",
                     x=0.5, y=0.5,
                     showarrow=False,
                     font=dict(size=12),
-                    row=row, col=barplot_col
+                    row=row, col=enrichment_col
                 )
-    
+
     # Update overall layout
-    if enrichr_lib is not None:
+    if enrichr_libraries:
         fig.update_layout(height=size_height * rows, width=size_width * ncols * 2,
-                          title_text="Network of Multiple Endotypes with GSEA", showlegend=False)
+                          title_text="Network of Multiple Endotypes with Enrichment",
+                          legend_title_text="Database",
+                          hovermode="closest",
+                          hoverdistance=40,
+                          hoverlabel=dict(align="left"),
+                          showlegend=True,
+                          margin=dict(l=25, r=25, t=70, b=35))
         fig.show()
+        return fig, enrichment_results
     else:
         fig.update_layout(height=size_height * rows, width=size_width * ncols,
-                          title_text="Network of Multiple Endotypes", showlegend=False)
+                          title_text="Network of Multiple Endotypes",
+                          showlegend=False,
+                          margin=dict(l=25, r=25, t=70, b=35))
         fig.show()
-        return None
+        return fig

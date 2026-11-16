@@ -9,13 +9,25 @@ import pickle
 from pathlib import Path
 
 def convert_entrez_to_symbols(gene_ids):
+    """Keep the same order as input list, return None for any gene ID that can't be converted"""
     results = mg.querymany(gene_ids, scopes='entrezgene', fields='symbol', species='human,', verbose=False)
-    symbols = [x['symbol'] for x in results if 'symbol' in x]
+    symbols = []
+    for x in results:
+        if 'symbol' in x:
+            symbols.append(x['symbol'])
+        else:
+            symbols.append(None)
     return symbols
 
 def convert_symbols_to_entrez(gene_ids):
+    """Keep the same order as input list, return None for any gene ID that can't be converted"""
     results = mg.querymany(gene_ids, scopes='symbol', fields='entrezgene', species='human', verbose=False)
-    symbols = [x['entrezgene'] for x in results if 'entrezgene' in x]
+    symbols = []
+    for x in results:
+        if 'entrezgene' in x:
+            symbols.append(x['entrezgene'])
+        else:
+            symbols.append(None)
     return symbols
 
 
