@@ -80,11 +80,11 @@ endo.plot_endotype(iteration=1, cluster_id=2, node_size='betweenness', path_leng
 endo.visualize_network()
 ```
 
-![alt text](image.png)
+![alt text](./img/image.png)
 
 
 #### visualize all endotypes
 ```python
 endo.plot_multiple_endotypes(node_size='degree', path_length=2)
 ```
-![alt text](image-1.png)
+![alt text](./img/image-1.png)
