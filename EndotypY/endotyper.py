@@ -274,7 +274,7 @@ class Endotyper:
         return self
 
     
-    def define_kl_endotypes(self,distance_metric: str = 'hamming', linkage_method: str = 'complete',alpha: float = 0.05):
+    def define_kl_endotypes(self,distance_metric: str = 'hamming', linkage_method: str = 'complete',alpha: float = 0.01, sibling_alpha: float = 0.001):
 
         """
         Define endotypes based on KL divergence.
@@ -284,6 +284,9 @@ class Endotyper:
         Each entry is 1 if the term is present for the gene, and 0 otherwise.
 
         It then performs kl divergence clustering to identify endotypes.
+        Args:
+            alpha (float): Significance level of the child-parent (edge) test. Defaults to 0.01.
+            sibling_alpha (float): Significance level of the sibling test. Defaults to 0.001.
         Returns:
             self: The Endotyper object with the endotypes defined.
         """
@@ -293,7 +296,8 @@ class Endotyper:
         self.endotypes = kl_clustering_endotypes(data = self.feature_matrix,
                                                   distance_metric=distance_metric,
                                                   linkage_method=linkage_method,
-                                                  alpha=alpha)
+                                                  alpha=alpha,
+                                                  sibling_alpha=sibling_alpha)
 
         return self
     
