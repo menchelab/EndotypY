@@ -1,6 +1,7 @@
 from .import_export import read_network_from_file, load_seed_set_from_file
 from .prepare_rwr import prep_rwr
 from .rwr import rwr, extract_connected_module, rwr_from_individual_genes
+from .null_model import disease_module_null_model
 from .seed_clusters import run_seed_clustering
 from .expansion import calculate_top_genes, get_module_neighborhood_terms_dict
 from .utils import download_enrichr_library
@@ -213,7 +214,40 @@ class Endotyper:
 
         print(f"Connected module extracted with {self.connected_subgraph.number_of_nodes()} nodes and {self.connected_subgraph.number_of_edges()} edges")
         return self
-    
+
+    def disease_module_null_model(self, seeds=None, k=200, scaling=True, n_sims=1000,
+                                  n_bins=50, match_internal_edges=False, random_state=42):
+        """Tests whether the seeds need fewer genes than random genes to form a connected module.
+
+        Runs the procedure of `extract_disease_module` (top `k` RWR genes, then more until the
+        module is connected) for the seeds and for `n_sims` random gene sets in which every
+        seed is replaced by a random gene from the same degree bin.
+
+        Args:
+            seeds (list, optional): Seed genes to test, e.g. one entry of `self.seed_clusters`.
+                Defaults to all seeds.
+            k (int, optional): Number of top-ranked genes always added. Use the same value as in
+                `extract_disease_module`. Defaults to 200.
+            scaling (bool, optional): Degree scaling of the RWR, as in `extract_disease_module`.
+                Defaults to True.
+            n_sims (int, optional): Number of random gene sets. Defaults to 1000.
+            n_bins (int, optional): Number of quantile degree bins. Defaults to 50.
+            match_internal_edges (bool, optional): Keep only random sets with as many edges
+                between their genes as the seeds. Defaults to False.
+            random_state (int, optional): Seed of the random number generator. Defaults to 42.
+
+        Returns:
+            tuple[dict, pd.DataFrame]: Summary (observed numbers of added genes, null mean and
+                sd, z-scores, one-sided empirical p-values) and the values of every random set.
+                See `null_model.disease_module_null_model`.
+        """
+        if self.rwr_matrix is None:
+            raise ValueError("Run prepare_rwr() first")
+        return disease_module_null_model(self.network, self.seeds if seeds is None else seeds,
+                                         self.rwr_matrix, k=k, scaling=scaling, n_sims=n_sims,
+                                         n_bins=n_bins, match_internal_edges=match_internal_edges,
+                                         random_state=random_state)
+
 
     def define_local_neighborhood(self, neighbor_percentage=1, scaling=True):
 
