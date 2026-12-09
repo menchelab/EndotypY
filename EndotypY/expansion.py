@@ -171,7 +171,7 @@ def get_gene_and_neighborhood_enrichment_terms(gene,top_genes,term_library,sig_t
 
     #extract neighborhood and convert to gene symbols if necessary
     if all(str(item).isdigit() for item in top_genes[gene]):
-        neighborhood = convert_entrez_to_symbols(top_genes[gene])
+        neighborhood = [s for s in convert_entrez_to_symbols(top_genes[gene]) if s is not None]
     else:
         neighborhood = top_genes[gene]
         

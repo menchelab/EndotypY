@@ -340,7 +340,7 @@ def plot_multiple_endotypes(endotypes, G, seed_genes, size_height=18, size_width
         #normalize degree centrality for better visualization
         max_degree = max(degree_centrality.values()) if degree_centrality else 1
         degree_centrality = {node: degree / max_degree for node, degree in degree_centrality.items()}
-        node_sizes = [degree_centrality[node] for node in combined_subgraph.nodes()]
+        node_sizes = [600 * degree_centrality[node] for node in combined_subgraph.nodes()]
     # if node_size is integer, use it as a fixed node size
     if node_size is False:
         node_sizes = [600] * len(combined_subgraph.nodes())

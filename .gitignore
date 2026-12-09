@@ -11,6 +11,7 @@ env/
 venv/
 .venv/
 endotyping_test/
+.vscode/
 #kl-tree-cluster-main/
 dev_package_debug.ipynb
 *.egg-info/

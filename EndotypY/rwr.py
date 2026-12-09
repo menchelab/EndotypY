@@ -161,8 +161,8 @@ def extract_connected_module(G, seed_genes:list, rwr_results, k:int):
     d_gene_pvis_sorted = dict(sorted(rwr_results.items(), key=lambda item: item[1], reverse=True))
 
     # write the sorted genes and their visiting probabilities to a file
-    with open("rwr_results_sorted.txt", "w") as f:
-        f.writelines(f"{gene}\t{prob}\n" for gene, prob in d_gene_pvis_sorted.items())
+    #with open("rwr_results_sorted.txt", "w") as f:
+    #    f.writelines(f"{gene}\t{prob}\n" for gene, prob in d_gene_pvis_sorted.items())
             
     #obtain the ranking without seed genes
     rwr_rank_without_seed_genes = [
