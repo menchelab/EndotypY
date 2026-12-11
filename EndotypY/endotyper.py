@@ -1,6 +1,7 @@
 from .import_export import read_network_from_file, load_seed_set_from_file
 from .prepare_rwr import prep_rwr
 from .rwr import rwr, extract_connected_module, rwr_from_individual_genes
+from .null_model import disease_module_null_model
 from .seed_clusters import run_seed_clustering
 from .expansion import calculate_top_genes, get_module_neighborhood_terms_dict
 from .utils import download_enrichr_library
@@ -9,6 +10,7 @@ from .visualization import  plot_multiple_endotypes, plot_endotype_grid
 from .metagraph_visualization import plot_endotypes_metagraph
 
 from typing import Literal
+from collections import defaultdict as dd
 class Endotyper:
     """
     Endotyper class for endotyping analysis.
@@ -212,7 +214,40 @@ class Endotyper:
 
         print(f"Connected module extracted with {self.connected_subgraph.number_of_nodes()} nodes and {self.connected_subgraph.number_of_edges()} edges")
         return self
-    
+
+    def disease_module_null_model(self, seeds=None, k=200, scaling=True, n_sims=1000,
+                                  n_bins=50, match_internal_edges=False, random_state=42):
+        """Tests whether the seeds need fewer genes than random genes to form a connected module.
+
+        Runs the procedure of `extract_disease_module` (top `k` RWR genes, then more until the
+        module is connected) for the seeds and for `n_sims` random gene sets in which every
+        seed is replaced by a random gene from the same degree bin.
+
+        Args:
+            seeds (list, optional): Seed genes to test, e.g. one entry of `self.seed_clusters`.
+                Defaults to all seeds.
+            k (int, optional): Number of top-ranked genes always added. Use the same value as in
+                `extract_disease_module`. Defaults to 200.
+            scaling (bool, optional): Degree scaling of the RWR, as in `extract_disease_module`.
+                Defaults to True.
+            n_sims (int, optional): Number of random gene sets. Defaults to 1000.
+            n_bins (int, optional): Number of quantile degree bins. Defaults to 50.
+            match_internal_edges (bool, optional): Keep only random sets with as many edges
+                between their genes as the seeds. Defaults to False.
+            random_state (int, optional): Seed of the random number generator. Defaults to 42.
+
+        Returns:
+            tuple[dict, pd.DataFrame]: Summary (observed numbers of added genes, null mean and
+                sd, z-scores, one-sided empirical p-values) and the values of every random set.
+                See `null_model.disease_module_null_model`.
+        """
+        if self.rwr_matrix is None:
+            raise ValueError("Run prepare_rwr() first")
+        return disease_module_null_model(self.network, self.seeds if seeds is None else seeds,
+                                         self.rwr_matrix, k=k, scaling=scaling, n_sims=n_sims,
+                                         n_bins=n_bins, match_internal_edges=match_internal_edges,
+                                         random_state=random_state)
+
 
     def define_local_neighborhood(self, neighbor_percentage=1, scaling=True):
 
@@ -237,33 +272,43 @@ class Endotyper:
         return self
     
 
-    def annotate_local_neighborhood(self, enrichr_lib:str, organism='Human', sig_threshold=0.01, force_download=False):
+    def annotate_local_neighborhood(self, list_enrichr_lib:[str], organism='Human', sig_threshold=0.01, force_download=False):
 
         """ Get the Gene Ontology (GO) terms for a given gene and its RWR defined neighbors.
         This function uses the Enrichr library to perform Gene Set Enrichment Analysis (GSEA)
         and returns significant terms for the expanded neighborhood of genes (significance threshold = p-value for enrichment).
 
         Args:
-            enrichr_lib (str): The name of the Enrichr library to use for GSEA.
+            list_enrichr_lib ([str]): A list of Enrichr library names to use for GSEA.
             organism (str): The organism for which the GSEA is performed. Default is 'Human'.
             sig_threshold (float): The significance threshold for the GSEA results. Default is 0.01.
 
         """
+        term_library_all = dd(list)
         if force_download:
             print("Forcing re-download of Enrichr library...")
-            term_library = download_enrichr_library(enrichr_lib, organism=organism, force_download=force_download)
-        else:
-            term_library = download_enrichr_library(enrichr_lib, organism=organism)
+            for enrichr_lib in list_enrichr_lib:
+                term_library = download_enrichr_library(enrichr_lib, organism=organism, force_download=force_download)
+                print(f"Downloaded {enrichr_lib} library with {len(term_library)} terms.")
+                for term, genes in term_library.items():
+                    term_library_all[term].extend(genes)
         
+        else:
+            for enrichr_lib in list_enrichr_lib:
+                print(f"Using {enrichr_lib} library...")
+                term_library = download_enrichr_library(enrichr_lib, organism=organism)
+                for term, genes in term_library.items():
+                    term_library_all[term].extend(genes)
+
         top_genes = self.expanded_neighborhoods
-        print(f"Annotating local neighborhoods using {enrichr_lib} library...")
+        print(f"Annotating local neighborhoods using {list_enrichr_lib} library...")
         self.neighborhood_annotation = get_module_neighborhood_terms_dict(top_genes,
-                                                                          term_library,
+                                                                          term_library_all,
                                                                           sig_threshold = sig_threshold)
         return self
 
     
-    def define_kl_endotypes(self,distance_metric: str = 'hamming', linkage_method: str = 'complete',alpha: float = 0.05):
+    def define_kl_endotypes(self,distance_metric: str = 'hamming', linkage_method: str = 'complete',alpha: float = 0.01, sibling_alpha: float = 0.001):
 
         """
         Define endotypes based on KL divergence.
@@ -273,6 +318,9 @@ class Endotyper:
         Each entry is 1 if the term is present for the gene, and 0 otherwise.
 
         It then performs kl divergence clustering to identify endotypes.
+        Args:
+            alpha (float): Significance level of the child-parent (edge) test. Defaults to 0.01.
+            sibling_alpha (float): Significance level of the sibling test. Defaults to 0.001.
         Returns:
             self: The Endotyper object with the endotypes defined.
         """
@@ -282,7 +330,8 @@ class Endotyper:
         self.endotypes = kl_clustering_endotypes(data = self.feature_matrix,
                                                   distance_metric=distance_metric,
                                                   linkage_method=linkage_method,
-                                                  alpha=alpha)
+                                                  alpha=alpha,
+                                                  sibling_alpha=sibling_alpha)
 
         return self
     
@@ -314,7 +363,7 @@ class Endotyper:
     def plot_endotype_grid(self, size_height=500, size_width=500, ncols=2, node_size='degree', 
                            path_length=2, layout_seed=2025, 
                            enrichr_lib=None, top_terms=5, 
-                           gsea_plot_type='dotplot'):
+                           gsea_plot_type='dotplot', enrichment_cutoff=0.05):
         """Plots endotypes in a grid layout using Plotly with optional GSEA visualization.
         
         This function creates an interactive grid visualization of all identified endotypes,
@@ -330,9 +379,11 @@ class Endotyper:
                 Options are 'betweenness' or 'degree'. If integer, used as fixed node size. Defaults to 'degree'.
             path_length (int, optional): Length of shortest paths to consider between endotype genes. Defaults to 2.
             layout_seed (int, optional): Seed for the spring layout. Defaults to 2025.
-            enrichr_lib (str, optional): Name of Enrichr library for GSEA. If None, no GSEA is performed. Defaults to None.
+            enrichr_lib (str or list of str, optional): Name(s) of Enrichr libraries for enrichment.
+                If None, no enrichment is performed. Defaults to None.
             top_terms (int, optional): Number of top enriched terms to display. Defaults to 5.
-            gsea_plot_type (str, optional): Type of plot for GSEA results ('dotplot' or 'pie'). Defaults to 'dotplot'.
+            gsea_plot_type (str, optional): Enrichment plot type. Only 'dotplot' is supported. Defaults to 'dotplot'.
+            enrichment_cutoff (float, optional): P-value cutoff for enrichment terms. Defaults to 0.05.
             
         Returns:
             Plotly figure and optionally GSEA enrichment results if enrichr_lib is provided.
@@ -366,7 +417,8 @@ class Endotyper:
                                   organism='Human', 
                                   top_terms=top_terms, 
                                   force_download=False, 
-                                  gsea_plot_type=gsea_plot_type)
+                                  gsea_plot_type=gsea_plot_type,
+                                  enrichment_cutoff=enrichment_cutoff)
     
     def plot_endotypes_metagraph(self, filter_size_endotypes=True, node_size=15):
         """ 
@@ -378,7 +430,7 @@ class Endotyper:
         
         Args:
             filter_size_endotypes (bool, optional): Choose to filter endotypes by size:
-                select only endotypes subgraphs with at least one edge and more than 5 nodes.
+                select only endotypes subgraphs with at least two edge and more than 5 nodes.
                 Defaults to True.
             node_size (int, optional): Size of nodes in the plot. Defaults to 15.
         """
@@ -395,9 +447,6 @@ class Endotyper:
                     endotype_clustering_joined[f"{iteration_key}_{endotype}"] = self.endotypes[iteration_key][endotype]
         
         plot_endotypes_metagraph(self.network, endotype_clustering_joined, self.seeds, filter_size_endotypes, node_size)
-
-
-
 
 
 

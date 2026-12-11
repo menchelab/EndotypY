@@ -69,7 +69,7 @@ endo.define_local_neighborhood(scaling=True, neighbor_percentage=1)
 
 #### annotate the local neighborhoods with gene set enrichment
 ```python
-endo.annotate_local_neighborhood(enrichr_lib='GO_Biological_Process_2023',
+endo.annotate_local_neighborhood(list_enrichr_lib=['GO_Biological_Process_2026'],
                                  organism='Human',
                                  sig_threshold=0.05)
 ```
@@ -91,11 +91,8 @@ endo.plot_endotype(iteration=1, cluster_id=2, node_size='betweenness', path_leng
 endo.visualize_network()
 ```
 
-![alt text](./img/image.png)
-
 
 #### visualize all endotypes
 ```python
 endo.plot_multiple_endotypes(node_size='degree', path_length=2)
 ```
-![alt text](./img/image-1.png)

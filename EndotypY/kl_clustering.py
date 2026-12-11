@@ -45,7 +45,7 @@ def compute_feature_matrix(go_terms_dict):
 
     return feature_matrix
 
-def kl_clustering_endotypes(data: pd.DataFrame, linkage_method: str = 'complete', distance_metric: str = 'hamming', alpha: float = 0.05) -> dict:
+def kl_clustering_endotypes(data: pd.DataFrame, linkage_method: str = 'complete', distance_metric: str = 'hamming', alpha: float = 0.01, sibling_alpha: float = 0.001) -> dict:
     """
     A function to perform KL-based hierarchical clustering analysis on the provided dataset.
     Parameters:
@@ -55,7 +55,11 @@ def kl_clustering_endotypes(data: pd.DataFrame, linkage_method: str = 'complete'
         The linkage method to use for hierarchical clustering.
     - distance_metric: str
         The distance metric to use for calculating pairwise distances.
-    
+    - alpha: float
+        Significance level of the child-parent (edge) test.
+    - sibling_alpha: float
+        Significance level of the sibling test.
+
     """
     print("--- Starting Analysis Pipeline ---")
 
@@ -74,11 +78,11 @@ def kl_clustering_endotypes(data: pd.DataFrame, linkage_method: str = 'complete'
         tree.annotations_df.copy(),
         leaf_data=data,
         edge_alpha=alpha,
-        sibling_alpha=alpha,
+        sibling_alpha=sibling_alpha,
     )
     # 4. decompose_tree()
     decomposition_results = TreeDecomposition(tree=tree, gate_annotation_bundle=gate_bundle).decompose_tree()
-    print(f"Tree decomposition completed with edge_alpha={alpha} and sibling_alpha={alpha}")
+    print(f"Tree decomposition completed with edge_alpha={alpha} and sibling_alpha={sibling_alpha}")
 
     # --- Display Results ---
     print("\n--- Analysis Complete ---")

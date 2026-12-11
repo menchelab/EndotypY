@@ -25,7 +25,8 @@ def test_compute_feature_matrix():
 
 def test_kl_clustering_recovers_two_groups():
     data = two_group_feature_matrix()
-    predicted_labels, cluster_assignments, cluster_dict = kl_clustering_endotypes(data)
+    # small synthetic data: the stricter default alphas are too conservative to split it
+    predicted_labels, cluster_assignments, cluster_dict = kl_clustering_endotypes(data, alpha=0.05, sibling_alpha=0.05)
 
     assert len(cluster_dict) == 2
     found = sorted(sorted(genes) for genes in cluster_dict.values())

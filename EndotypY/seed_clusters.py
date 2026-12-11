@@ -1,17 +1,19 @@
 import os
 import pickle
 import networkx as nx
+import numpy as np
 from collections import defaultdict as dd
 import matplotlib.pyplot as plt #type: ignore
 from tqdm import tqdm #type: ignore
 from multiprocessing import Pool, cpu_count
+
 
 from EndotypY.rwr import extract_connected_module
 
 
 def run_seed_clustering(G, 
                         seed_genes,
-                        d_rwr_individuals, k_max=200):
+                        d_rwr_individuals, k_max=100):
     """Identifies clusters of seed genes based on their network neighborhoods.
 
     This function orchestrates the seed clustering process. If the seed genes
@@ -56,7 +58,7 @@ def run_seed_clustering(G,
 
     #tested_neighborhoods = list(range(10, min(k_max + 1, 201), 10))
     #changed this to avoid empty lists
-    step = 10
+    step = 1
     if k_max < step:
         tested_neighborhoods = [k_max]
     else:
@@ -78,7 +80,10 @@ def run_seed_clustering(G,
     all_cluster_results = [res[1] for res in results]
     n_clusters = [len(clusters) for clusters in all_cluster_results]
     n_cluster_size_1 = [sum(1 for cluster in clusters if len(cluster) == 1) for clusters in all_cluster_results]
-
+    
+    n_connected_seeds = [sum(len(cluster) for cluster in clusters if len(cluster) > 1) for clusters in all_cluster_results]
+    n_genes_total = [len(seed_genes) + n*len(seed_genes) for n in tested_neighborhoods]
+    
     # FIND THE FIRST PLATEAU
     plateau_index = _find_first_plateau(n_clusters)
     
@@ -92,7 +97,29 @@ def run_seed_clustering(G,
         optimal_k = tested_neighborhoods[-1]
         print(f"No stable plateau found. Using largest tested neighborhood size k={optimal_k}.")
 
-
+    plt.figure(figsize=(8, 6))
+    plt.scatter(tested_neighborhoods, n_connected_seeds, label="Connected seeds", color="crimson", s=60, alpha=0.7, edgecolors="black", marker="s")
+    plt.xlabel("RWR-Neighborhood Size", fontsize=12, fontweight="bold")
+    plt.ylabel("Number of Connected Seeds", fontsize=12, fontweight="bold")
+    plt.title("Connected Seeds vs. Neighborhood Size", fontsize=14, fontweight="bold", pad=10)
+    plt.legend(fontsize=11, loc="upper right", frameon=True)
+    plt.show()
+    
+    plt.figure(figsize=(8, 6))
+    plt.scatter(tested_neighborhoods, n_connected_seeds / np.log(n_genes_total), label="Connected seeds (normalized number genes)", color="orange", s=60, alpha=0.7, edgecolors="black", marker="^")
+    plt.scatter(tested_neighborhoods, n_connected_seeds / (np.log(n_genes_total) + n_clusters), label="Connected seeds (normalized with number genes + clusters)", color="green", s=60, alpha=0.7, edgecolors="black", marker="v")
+    plt.xlabel("RWR-Neighborhood Size", fontsize=12, fontweight="bold")
+    plt.ylabel("Proportion of Connected Seeds", fontsize=12, fontweight="bold")
+    plt.title("Connected Seeds vs. Neighborhood Size", fontsize=14, fontweight="bold", pad=10)
+    plt.legend(fontsize=11, loc="upper right", frameon=True)
+    plt.show()
+    
+    print(f"n_connected_seeds: {n_connected_seeds}")
+    print(f"n_connected_seeds / np.log(n_genes_total): {n_connected_seeds / np.log(n_genes_total)}")
+    print(f"n_connected_seeds / (np.log(n_genes_total) + n_clusters): {n_connected_seeds / (np.log(n_genes_total) + n_clusters)}")
+    print(f"n_clusters: {n_clusters}")
+    print(f"n_cluster_size_1: {n_cluster_size_1}")
+    
     # PLOT THE RESULTS
     plt.figure(figsize=(8, 6))
     plt.scatter(tested_neighborhoods, n_cluster_size_1, 
@@ -209,7 +236,7 @@ def _cluster_seed_genes(G, seed_genes, d_rwr_individuals, rwr_threshold):
     # This graph will represent the relationships between seeds.
     seed_graph = nx.Graph()
     seed_graph.add_nodes_from(neighborhoods.keys())
-
+    # print(f"Created seed graph with {seed_graph.number_of_nodes()} nodes and {nx.number_connected_components(seed_graph)} connected components")
     #Get a list of the seeds to iterate over unique pairs.
     seeds_to_compare = list(neighborhoods.keys())
 
@@ -224,7 +251,7 @@ def _cluster_seed_genes(G, seed_genes, d_rwr_individuals, rwr_threshold):
 
             # 4. Check for overlap using the efficient .isdisjoint() method.
             #    set1.isdisjoint(set2) is False if they have at least one common element.
-            if not neighborhoods[seed1].isdisjoint(neighborhoods[seed2]):
+            if not neighborhoods[seed1].isdisjoint(neighborhoods[seed2]) or G.has_edge(seed1, seed2):
                 # if there is overlap, add an edge between the two seeds in the seed graph.
                 seed_graph.add_edge(seed1, seed2)
             

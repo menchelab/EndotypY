@@ -31,7 +31,7 @@ def plot_endotypes_metagraph(G, d_clusters, seed_genes, filter_size_endotypes=Tr
     seed_genes : list
         List of seed genes used for endotype identification.
     filter_size_endotypes : bool
-        If True, only endotype subgraphs with at least one edge and more 
+        If True, only endotype subgraphs with at least two edge and more 
         than 5 nodes are considered for visualization.
     node_size : int
         Size of the nodes in the final visualization.
@@ -95,7 +95,7 @@ def _create_endotype_subgraphs_and_combined(G, d_clusters, filter_size_endotypes
             
         subG = G.subgraph(genes).copy()
         if filter_size_endotypes:
-            if subG.number_of_edges() > 0 and subG.number_of_nodes() > 5:
+            if subG.number_of_edges() > 1 and subG.number_of_nodes() > 5:
                 d_endotypes_graphs[k] = subG
         else:
             d_endotypes_graphs[k] = subG
@@ -487,7 +487,7 @@ def _visualization_endotype_with_hulls(final_pos,
     handles.append(plt.Line2D([0], [0], color='gray', linewidth=4, alpha=0.2, label='Inter-endotype edges'))
     
     # display legend
-    ax.legend(handles=handles, loc='upper left', fontsize=14, framealpha=0.7)
+    # ax.legend(handles=handles, loc='upper left', fontsize=14, framealpha=0.7)
     plt.title("Metagraph Visualization of Endotypes", fontsize=16)
     
     plt.show()

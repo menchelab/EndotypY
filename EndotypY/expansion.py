@@ -171,7 +171,7 @@ def get_gene_and_neighborhood_enrichment_terms(gene,top_genes,term_library,sig_t
 
     #extract neighborhood and convert to gene symbols if necessary
     if all(str(item).isdigit() for item in top_genes[gene]):
-        neighborhood = convert_entrez_to_symbols(top_genes[gene])
+        neighborhood = [s for s in convert_entrez_to_symbols(top_genes[gene]) if s is not None]
     else:
         neighborhood = top_genes[gene]
         
@@ -190,14 +190,12 @@ def get_gene_and_neighborhood_enrichment_terms(gene,top_genes,term_library,sig_t
     # convert term_library to a list if it is not already
     if not isinstance(term_library, list):
         term_list = [term_library]
-
     # Run GSEA for the neighbors
     neighbor_go_terms_list = get_GSEA_significant_terms(neighborhood,
                                                         library=term_list,
                                                         sig_threshold=sig_threshold,
                                                         organism='human',
                                                         background=None)
-
     # Join ori_go_terms with the neighbor_go_terms_list
     neighbor_go_terms = ori_go_terms + neighbor_go_terms_list
 

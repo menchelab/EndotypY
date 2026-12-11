@@ -9,14 +9,22 @@ import pickle
 from pathlib import Path
 
 def convert_entrez_to_symbols(gene_ids):
-    results = mg.querymany(gene_ids, scopes='entrezgene', fields='symbol', species='human,', verbose=False)
-    symbols = [x['symbol'] for x in results if 'symbol' in x]
-    return symbols
+    """Keep the same order as input list, return None for any gene ID that can't be converted"""
+    results = mg.querymany(gene_ids, scopes='entrezgene', fields='symbol', species='human', verbose=False)
+    symbol_of = {}
+    for x in results:
+        if 'symbol' in x:
+            symbol_of.setdefault(str(x['query']), x['symbol'])  # keep the first match
+    return [symbol_of.get(str(g)) for g in gene_ids]
 
 def convert_symbols_to_entrez(gene_ids):
+    """Keep the same order as input list, return None for any gene ID that can't be converted"""
     results = mg.querymany(gene_ids, scopes='symbol', fields='entrezgene', species='human', verbose=False)
-    symbols = [x['entrezgene'] for x in results if 'entrezgene' in x]
-    return symbols
+    entrezgene_of = {}
+    for x in results:
+        if 'entrezgene' in x:
+            entrezgene_of.setdefault(str(x['query']), x['entrezgene'])  # keep the first match
+    return [entrezgene_of.get(str(g)) for g in gene_ids]
 
 
 def download_enrichr_library(enrichr_lib: str, organism='Human', force_download=False):
